@@ -23,7 +23,7 @@ when the mouse stays over long enough
 """
 
 
-from tkinter import Toplevel
+from tkinter import Toplevel, TclError
 from tkinter.ttk import Label, Style
 
 
@@ -33,7 +33,11 @@ class Tooltip(Toplevel):
         if 'title' in kwargs:
             self.title(kwargs['title'])
         self.transient(parent)
-        self.attributes('-type', 'tooltip')
+        try:
+            # X11 only; Windows/macOS do not support wm attribute -type
+            self.attributes('-type', 'tooltip')
+        except TclError:
+            pass
         self.attributes('-alpha', kwargs.get('alpha', 0.75))
         self.overrideredirect(True)
         self.configure(padx=kwargs.get('padx', 4))

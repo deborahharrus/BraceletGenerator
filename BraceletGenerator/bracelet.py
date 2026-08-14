@@ -25,8 +25,8 @@ bracelet class for Bracelet Generator
 import os
 from pickle import Pickler, Unpickler
 from PIL import Image
-from tkinter import Tk, Menu, StringVar, Canvas
-from tkinter.ttk import Button, Label, Style, Frame, Entry
+from tkinter import Tk, Menu, StringVar, Canvas, Toplevel, PhotoImage, IntVar
+from tkinter.ttk import Button, Label, Style, Frame, Entry, Spinbox
 from tkinter.messagebox import showerror, showinfo
 from tkinter.messagebox import askyesnocancel
 from BraceletGenerator.scrollbar import AutoScrollbar as Scrollbar
@@ -37,6 +37,114 @@ from BraceletGenerator.bicolore import Bicolore
 from BraceletGenerator.tooltip import TooltipWrapper
 from BraceletGenerator.about import About
 from BraceletGenerator.version_check import UpdateChecker
+from BraceletGenerator.motif_solver import default_motif_colors, random_feasible_pattern, solution_to_import, MIN_COLORS, MAX_COLORS, next_suggested_color
+from BraceletGenerator.motif_library import LibraryDialog
+
+
+class RandomPatternDialog(Toplevel):
+    """Ask for colors, strings and rows, then return a random feasible pattern."""
+
+    def __init__(self, master, row_nb, string_nb, default_color, **options):
+        Toplevel.__init__(self, master, class_="BraceletGenerator", **options)
+        self.title(_("Random Pattern"))
+        self.resizable(0, 0)
+        self.transient(master)
+        self.grab_set()
+        self.configure(bg=cst.BG_COLOR)
+        cst.set_icon(self)
+        g, x, y = self.master.geometry().split("+")
+        self.geometry("+%s+%s" % (x, y))
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.result = None
+
+        n_default = 3
+        self.colors = default_motif_colors(default_color, "#141414", n_default)
+        self.n_colors = IntVar(self, n_default)
+        self.string_nb = IntVar(self, max(3, string_nb))
+        self.row_nb = IntVar(self, max(2, (row_nb // 2) * 2))
+
+        pad = dict(padx=8, pady=4)
+        Label(self, text=_("Colors:")).grid(row=0, column=0, sticky="e", **pad)
+        sp_col = Spinbox(self, from_=MIN_COLORS, to=MAX_COLORS, width=4,
+                         textvariable=self.n_colors, command=self._on_n_colors,
+                         justify="center")
+        sp_col.grid(row=0, column=1, sticky="w", **pad)
+        sp_col.bind("<Return>", lambda e: self._on_n_colors())
+        sp_col.bind("<FocusOut>", lambda e: self._on_n_colors())
+
+        self.palette = Frame(self)
+        self.palette.grid(row=1, column=0, columnspan=2, sticky="w", padx=8)
+        self.color_icons = []
+        self._rebuild_palette()
+
+        Label(self, text=_("Strings:")).grid(row=2, column=0, sticky="e", **pad)
+        Spinbox(self, from_=3, to=40, width=4, textvariable=self.string_nb,
+                justify="center").grid(row=2, column=1, sticky="w", **pad)
+
+        Label(self, text=_("Rows:")).grid(row=3, column=0, sticky="e", **pad)
+        Spinbox(self, from_=2, to=80, increment=2, width=4,
+                textvariable=self.row_nb,
+                justify="center").grid(row=3, column=1, sticky="w", **pad)
+
+        Label(self, text=_("A random knottable pattern will be created."),
+              wraplength=280).grid(row=4, column=0, columnspan=2,
+                                   sticky="w", padx=8, pady=(8, 4))
+
+        btns = Frame(self)
+        btns.grid(row=5, column=0, columnspan=2, pady=10)
+        Button(btns, text=_("Generate"), command=self._ok).pack(side="left", padx=6)
+        Button(btns, text=_("Cancel"), command=self._cancel).pack(side="left", padx=6)
+
+        self.bind("<Return>", lambda e: self._ok())
+        self.bind("<Escape>", lambda e: self._cancel())
+
+    def _rebuild_palette(self):
+        for child in self.palette.winfo_children():
+            child.destroy()
+        self.color_icons = []
+        for i, col in enumerate(self.colors):
+            img = PhotoImage(width=16, height=16, master=self)
+            cst.fill(img, col)
+            self.color_icons.append(img)
+            b = Button(self.palette, image=img, style="pm.TButton",
+                       command=lambda idx=i: self._edit_color(idx))
+            b.grid(row=0, column=i, padx=2)
+
+    def _on_n_colors(self):
+        try:
+            n = int(self.n_colors.get())
+        except (ValueError, TypeError):
+            return
+        n = max(MIN_COLORS, min(MAX_COLORS, n))
+        self.n_colors.set(n)
+        while len(self.colors) < n:
+            self.colors.append(next_suggested_color(self.colors))
+        self.colors = self.colors[:n]
+        self._rebuild_palette()
+
+    def _edit_color(self, idx):
+        color = cst.askcolor(self.colors[idx], parent=self,
+                             title=_("Color %d") % (idx + 1))
+        if color:
+            self.colors[idx] = color
+            self._rebuild_palette()
+
+    def _ok(self):
+        try:
+            n_colors = max(MIN_COLORS, min(MAX_COLORS, int(self.n_colors.get())))
+            string_nb = max(3, int(self.string_nb.get()))
+            row_nb = max(2, (int(self.row_nb.get()) // 2) * 2)
+        except (ValueError, TypeError):
+            return
+        self.colors = self.colors[:n_colors]
+        while len(self.colors) < n_colors:
+            self.colors.append(next_suggested_color(self.colors))
+        self.result = (n_colors, row_nb, string_nb, list(self.colors))
+        self.destroy()
+
+    def _cancel(self):
+        self.result = None
+        self.destroy()
 
 
 class Bracelet(Tk):
@@ -90,6 +198,8 @@ class Bracelet(Tk):
         self.m_undo = cst.open_image(master=self, file=cst.IM_UNDO)
         self.m_redo = cst.open_image(master=self, file=cst.IM_REDO)
         self.m_bicolore = cst.open_image(master=self, file=cst.IM_BICOLORE_M)
+        self.m_random = cst.open_image(master=self, file=cst.IM_RANDOM_M)
+        self.m_library = cst.open_image(master=self, file=cst.IM_LIBRARY_M)
         self.m_help = cst.open_image(master=self, file=cst.IM_AIDE)
         self.m_about = cst.open_image(master=self, file=cst.IM_ABOUT)
         self.m_sym_horizontal = cst.open_image(master=self, file=cst.IM_SYM_HORIZ_M)
@@ -169,10 +279,18 @@ class Bracelet(Tk):
                                    command=self.del_string,
                                    accelerator="Ctrl+-")
         self.menu_edit.add_separator()
-        self.menu_edit.add_command(label=_("Create a Two-Colored Motif"),
+        self.menu_edit.add_command(label=_("Create a Colored Motif"),
                                    image=self.m_bicolore, compound="left",
                                    command=self.bicolore,
                                    accelerator="Ctrl+B")
+        self.menu_edit.add_command(label=_("Random Pattern"),
+                                   image=self.m_random, compound="left",
+                                   command=self.random_pattern,
+                                   accelerator="Ctrl+R")
+        self.menu_edit.add_command(label=_("Motif Library"),
+                                   image=self.m_library, compound="left",
+                                   command=self.motif_library,
+                                   accelerator="Ctrl+L")
         self.menu_edit.add_separator()
         self.menu_edit.add_command(label=_("Vertical Symmetry"),
                                    image=self.m_sym_vertical, compound="left",
@@ -227,6 +345,8 @@ class Bracelet(Tk):
         self.icon_open = cst.open_image(master=self, file=cst.IM_OUVRIR)
         self.icon_save = cst.open_image(master=self, file=cst.IM_SAUVER)
         self.icon_bicolore = cst.open_image(master=self, file=cst.IM_BICOLORE)
+        self.icon_random = cst.open_image(master=self, file=cst.IM_RANDOM)
+        self.icon_library = cst.open_image(master=self, file=cst.IM_LIBRARY)
         self.icon_sym_horiz = cst.open_image(master=self, file=cst.IM_SYM_HORIZ)
         self.icon_sym_vert = cst.open_image(master=self, file=cst.IM_SYM_VERT)
         self.icon_color = cst.open_image(master=self, file=cst.IM_COLOR)
@@ -249,27 +369,35 @@ class Bracelet(Tk):
         b_export.grid(column=3, row=0)
         b_bic = Button(toolbar, image=self.icon_bicolore,
                        command=self.bicolore, style='flat.TButton')
-        TooltipWrapper(b_bic, text=_("Open two-colored motif editor"))
+        TooltipWrapper(b_bic, text=_("Open motif editor"))
         b_bic.grid(column=4, row=0)
+        b_rand = Button(toolbar, image=self.icon_random,
+                        command=self.random_pattern, style='flat.TButton')
+        TooltipWrapper(b_rand, text=_("Random pattern"))
+        b_rand.grid(column=5, row=0)
+        b_lib = Button(toolbar, image=self.icon_library,
+                       command=self.motif_library, style='flat.TButton')
+        TooltipWrapper(b_lib, text=_("Motif library"))
+        b_lib.grid(column=6, row=0)
         b_sym_v = Button(toolbar, image=self.icon_sym_vert,
                          command=lambda: self.symmetrize("vertical"),
                          style='flat.TButton')
         TooltipWrapper(b_sym_v, text=_("Vertical Symmetry"))
-        b_sym_v.grid(column=5, row=0)
+        b_sym_v.grid(column=7, row=0)
         b_sym_h = Button(toolbar, image=self.icon_sym_horiz,
                          command=lambda: self.symmetrize("horizontal"),
                          style='flat.TButton')
         TooltipWrapper(b_sym_h, text=_("Horizontal Symmetry"))
-        b_sym_h.grid(column=6, row=0)
+        b_sym_h.grid(column=8, row=0)
 
         b_color = Button(toolbar, style='flat.TButton', image=self.icon_color,
                          command=self.manage_colors)
         TooltipWrapper(b_color, text=_("Open color manager"))
-        b_color.grid(row=0, column=7)
+        b_color.grid(row=0, column=9)
         b_quit = Button(toolbar, image=self.icon_exit, command=self.exit,
                         style='flat.TButton')
         TooltipWrapper(b_quit, text=_("Quit"))
-        b_quit.grid(column=8, row=0)
+        b_quit.grid(column=10, row=0)
 
         # --- frame contenant le patron
         pattern_frame = Frame(self, relief="sunken", borderwidth=1)
@@ -352,6 +480,8 @@ class Bracelet(Tk):
         self.bind('<Control-z>', self.undo)
         self.bind('<Control-y>', self.redo)
         self.bind('<Control-b>', self.bicolore)
+        self.bind('<Control-r>', self.random_pattern)
+        self.bind('<Control-l>', self.motif_library)
         self.bind('<Control-c>', self.manage_colors)
         self.bind('<Key-F1>', help)
         self.bind('<Control-Key-F1>', cst.help_web)
@@ -1539,7 +1669,7 @@ class Bracelet(Tk):
                 file.write("\n".join(rows))
 
     def bicolore(self, event=None, fichier=""):
-        """ ouvre l'éditeur de motifs bicolores """
+        """ Open the colored motif editor and import the generated pattern. """
         rep = False
         if not fichier and not self.is_saved:
             rep = askyesnocancel('Question',
@@ -1554,33 +1684,79 @@ class Bracelet(Tk):
             else:
                 fg = "#ffffff"
             self.bicolore_on = True
+            colors = default_motif_colors(bg, fg, 3)
             self.bic = Bicolore(self, self.row_nb, self.string_nb,
-                                bg, fg, fichier)
+                                bg, fg, fichier, colors=colors)
             self.bic.lift(self)
             self.wait_window(self.bic)
             bi = self.bic.get_result()
             self.bicolore_on = False
             if bi:
-                self.row_nb, self.string_nb, colors, motif = bi
+                (self.row_nb, self.string_nb, colors, _motif,
+                 fils, g_out, fil_noeud) = bi
                 self.color = colors[0]
-                fils = [colors for i in range(self.string_nb // 2)]
-                if self.string_nb % 2:
-                    fils.append(colors[0:1])
-                g_out = []
-                fil_noeud = []
-                for i in range(self.row_nb):
-                    g_out.append([])
-                    fil_noeud.append([])
-                    for n in motif[i]:
-                        if i % 2:
-                            fil_noeud[i].append(int(not n))
-                        else:
-                            fil_noeud[i].append(n)
-                        g_out[i].append(0)
                 self.init_canvas()
                 self._importe(fils, g_out, fil_noeud)
                 self.is_saved = False
                 self._logreinit()
+
+    def random_pattern(self, event=None):
+        """Create a random knottable pattern from chosen colors and strings."""
+        rep = False
+        if not self.is_saved:
+            rep = askyesnocancel('Question',
+                                 _("The pattern has not been saved. Do you want to save it before replacing it by another one?"),
+                                 icon="warning")
+            if rep:
+                self.save()
+        if rep is None:
+            return
+        dialog = RandomPatternDialog(self, self.row_nb, self.string_nb, self.color)
+        dialog.lift(self)
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        n_colors, row_nb, string_nb, colors = dialog.result
+        strings, g_out, fil_noeud, _motif = random_feasible_pattern(
+            n_colors, string_nb, row_nb)
+        fils, g_out, fil_noeud = solution_to_import(
+            (strings, g_out, fil_noeud), colors, string_nb)
+        self.row_nb = row_nb
+        self.string_nb = string_nb
+        self.color = colors[0]
+        self.init_canvas()
+        self._importe(fils, g_out, fil_noeud)
+        self.is_saved = False
+        self._logreinit()
+
+    def motif_library(self, event=None):
+        """Load a known motif from the library."""
+        rep = False
+        if not self.is_saved:
+            rep = askyesnocancel('Question',
+                                 _("The pattern has not been saved. Do you want to save it before replacing it by another one?"),
+                                 icon="warning")
+            if rep:
+                self.save()
+        if rep is None:
+            return
+        fg = self.color if self.color.lower() not in ("#ffffff", "#fff") else "#e11d48"
+        colors = default_motif_colors("#ffffff", fg, 3)
+        dialog = LibraryDialog(self, self.row_nb, self.string_nb, colors)
+        dialog.lift(self)
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        colors, string_nb, row_nb, strings, g_out, fil_noeud, _motif = dialog.result
+        fils, g_out, fil_noeud = solution_to_import(
+            (strings, g_out, fil_noeud), colors, string_nb)
+        self.row_nb = row_nb
+        self.string_nb = string_nb
+        self.color = colors[0]
+        self.init_canvas()
+        self._importe(fils, g_out, fil_noeud)
+        self.is_saved = False
+        self._logreinit()
 
     def exit(self, event=None):
         """ demande confirmation (ou propose d'saver) et quitte """

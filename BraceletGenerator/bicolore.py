@@ -17,29 +17,37 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-Two-colored pattern generator
+Colored motif editor
 """
 
 
 import os
 from pickle import Pickler, Unpickler
 from tkinter import Toplevel, Menu, Canvas, PhotoImage
-from tkinter.ttk import Button, Entry, Label, Style, Frame
+from tkinter.ttk import Button, Entry, Label, Frame
 from tkinter.messagebox import showerror
 from tkinter.messagebox import askyesno, askyesnocancel
 import BraceletGenerator.constantes as cst
 from BraceletGenerator.tooltip import TooltipWrapper
 from BraceletGenerator.about import About
 from BraceletGenerator.scrollbar import AutoScrollbar as Scrollbar
+from BraceletGenerator.motif_solver import (
+    default_motif_colors, next_suggested_color, solve_motif,
+    solution_to_import, MIN_COLORS, MAX_COLORS, random_feasible_pattern,
+    simulate)
+from BraceletGenerator.motif_library import LibraryDialog
+
 
 
 class Bicolore(Toplevel):
-    """ classe de l'application éditeur de motif bicolore """
+    """ Motif editor: paint diamonds, then generate knot instructions. """
     def __init__(self, master, row_nb=10, string_nb=8,
-                 bg='#ffffff', fg="#ff0000", fichier="", **options):
-        """ créer le Toplevel permettant d'éditer des motifs bicolores
-            pour ensuite en générer le patron """
-        self.colors = [bg, fg]
+                 bg='#ffffff', fg="#ff0000", fichier="", colors=None, **options):
+        """ Create the motif editor and, on generate, return a bracelet pattern. """
+        if colors is None:
+            self.colors = default_motif_colors(bg, fg, 3)
+        else:
+            self.colors = list(colors)
 
         # --- création et paramétrage de la fenêtre
         Toplevel.__init__(self, master, class_="BraceletGenerator", **options)
@@ -77,6 +85,8 @@ class Bicolore(Toplevel):
         self.m_saveas = cst.open_image(file=cst.IM_SAVEAS_M, master=self)
         self.m_save = cst.open_image(file=cst.IM_SAUVER_M, master=self)
         self.m_export = cst.open_image(file=cst.IM_EXPORT_M, master=self)
+        self.m_random = cst.open_image(file=cst.IM_RANDOM_M, master=self)
+        self.m_library = cst.open_image(file=cst.IM_LIBRARY_M, master=self)
         self.m_undo = cst.open_image(file=cst.IM_UNDO, master=self)
         self.m_redo = cst.open_image(file=cst.IM_REDO, master=self)
         self.m_clear = cst.open_image(file=cst.IM_EFFACE_M, master=self)
@@ -95,10 +105,7 @@ class Bicolore(Toplevel):
         self.m_move_sw = cst.open_image(master=self, file=cst.IM_MOVE_SW_M)
         self.m_move_nw = cst.open_image(master=self, file=cst.IM_MOVE_NW_M)
         self.m_move_ne = cst.open_image(master=self, file=cst.IM_MOVE_NE_M)
-        self.m_bg = PhotoImage(width=12, height=12, master=self)
-        cst.fill(self.m_bg, self.colors[0])
-        self.m_fg = PhotoImage(width=12, height=12, master=self)
-        cst.fill(self.m_fg, self.colors[1])
+        self.m_color_icons = []
 
         menu = Menu(self, tearoff=0, borderwidth=0, bg=cst.BG_COLOR)
         # --- *-- Fichier
@@ -125,6 +132,14 @@ class Bicolore(Toplevel):
                                    image=self.m_export, compound="left",
                                    command=self.generate,
                                    accelerator="Ctrl+G")
+        self.menu_file.add_command(label=_("Random Motif"),
+                                   image=self.m_random, compound="left",
+                                   command=self.random_motif,
+                                   accelerator="Ctrl+Shift+R")
+        self.menu_file.add_command(label=_("Motif Library"),
+                                   image=self.m_library, compound="left",
+                                   command=self.motif_library,
+                                   accelerator="Ctrl+Shift+L")
         self.menu_file.add_separator()
         self.menu_file.add_command(label=_("Quit Editor"),
                                    image=self.m_exit, compound="left",
@@ -144,12 +159,16 @@ class Bicolore(Toplevel):
                                    compound="left", command=self.clear,
                                    accelerator="Ctrl+X")
         self.menu_edit.add_separator()
-        self.menu_edit.add_command(label=_("Background Color"), image=self.m_bg,
-                                   compound="left", command=self.set_bg,
-                                   accelerator="Ctrl+B")
-        self.menu_edit.add_command(label=_("Foreground Color"), image=self.m_fg,
-                                   compound="left", command=self.set_fg,
-                                   accelerator="Ctrl+F")
+        self.menu_colors = Menu(self.menu_edit, tearoff=0, bg=cst.BG_COLOR)
+        self.menu_edit.add_cascade(label=_("Colors"), menu=self.menu_colors)
+        self.menu_edit.add_command(label=_("Add Color"),
+                                   image=self.m_plus,
+                                   compound="left",
+                                   command=self.add_color)
+        self.menu_edit.add_command(label=_("Remove Color"),
+                                   image=self.m_moins,
+                                   compound="left",
+                                   command=self.del_color)
         self.menu_edit.add_separator()
         self.menu_edit.add_command(label=_("Add Row"),
                                    image=self.m_plus,
@@ -274,6 +293,7 @@ class Bicolore(Toplevel):
             self.menu_file.entryconfigure(1, state="disabled")
 
         self.configure(menu=menu)
+        self._rebuild_color_menu()
 
         # --- toolbar
         toolbar = Frame(self, height=24)
@@ -289,6 +309,8 @@ class Bicolore(Toplevel):
         self.icon_rotate_cw = cst.open_image(file=cst.IM_ROTATION_DTE, master=self)
         self.icon_sym_vertical = cst.open_image(file=cst.IM_SYM_VERT, master=self)
         self.icon_sym_horizontal = cst.open_image(file=cst.IM_SYM_HORIZ, master=self)
+        self.icon_random = cst.open_image(file=cst.IM_RANDOM, master=self)
+        self.icon_library = cst.open_image(file=cst.IM_LIBRARY, master=self)
 
         b_open = Button(toolbar, image=self.icon_open,
                         command=self.open, style='flat.TButton')
@@ -303,38 +325,46 @@ class Bicolore(Toplevel):
                        style='flat.TButton')
         TooltipWrapper(b_gen, text=_("Generate Pattern"))
         b_gen.grid(column=2, row=0)
+        b_rand = Button(toolbar, image=self.icon_random,
+                        command=self.random_motif, style='flat.TButton')
+        TooltipWrapper(b_rand, text=_("Random motif"))
+        b_rand.grid(column=3, row=0)
+        b_lib = Button(toolbar, image=self.icon_library,
+                       command=self.motif_library, style='flat.TButton')
+        TooltipWrapper(b_lib, text=_("Motif library"))
+        b_lib.grid(column=4, row=0)
         b_eff = Button(toolbar, image=self.icon_efface, command=self.clear,
                        style='flat.TButton')
         TooltipWrapper(b_eff, text=_("Clear"))
-        b_eff.grid(column=3, row=0)
+        b_eff.grid(column=5, row=0)
         b_move = Button(toolbar, image=self.icon_move,
                         command=self.shift_motif, style='flat.TButton')
         TooltipWrapper(b_move, text=_("Shift Motif"))
-        b_move.grid(column=4, row=0)
+        b_move.grid(column=6, row=0)
         b_rot_ccw = Button(toolbar, image=self.icon_rotate_ccw,
                            command=lambda: self.rotate("ccw"),
                            style='flat.TButton')
         TooltipWrapper(b_rot_ccw, text=_("Rotate Counter-Clockwise"))
-        b_rot_ccw.grid(column=5, row=0)
+        b_rot_ccw.grid(column=7, row=0)
         b_rot_cw = Button(toolbar, image=self.icon_rotate_cw,
                           command=lambda: self.rotate("cw"),
                           style='flat.TButton')
         TooltipWrapper(b_rot_cw, text=_("Rotate Clockwise"))
-        b_rot_cw.grid(column=6, row=0)
+        b_rot_cw.grid(column=8, row=0)
         b_sym_v = Button(toolbar, image=self.icon_sym_vertical,
                          command=lambda: self.symmetrize("vertical"),
                          style='flat.TButton')
         TooltipWrapper(b_sym_v, text=_("Vertical Symmetry"))
-        b_sym_v.grid(column=7, row=0)
+        b_sym_v.grid(column=9, row=0)
         b_sym_h = Button(toolbar, image=self.icon_sym_horizontal,
                          command=lambda: self.symmetrize("horizontal"),
                          style='flat.TButton')
         TooltipWrapper(b_sym_h, text=_("Horizontal Symmetry"))
-        b_sym_h.grid(column=8, row=0)
+        b_sym_h.grid(column=10, row=0)
         b_quit = Button(toolbar, image=self.icon_exit, command=self.exit,
                         style='flat.TButton')
         TooltipWrapper(b_quit, text=_("Quit"))
-        b_quit.grid(column=9, row=0)
+        b_quit.grid(column=11, row=0)
 
         # --- motif frame
         motif_frame = Frame(self, relief="sunken", borderwidth=1)
@@ -348,19 +378,12 @@ class Bicolore(Toplevel):
 
         self.icon_plus = cst.open_image(file=cst.IM_PLUS, master=self)
         self.icon_moins = cst.open_image(file=cst.IM_MOINS, master=self)
-        self.icon_bg = PhotoImage(width=16, height=16, master=self)
-        cst.fill(self.icon_bg, self.colors[0])
-        self.icon_fg = PhotoImage(width=16, height=16, master=self)
-        cst.fill(self.icon_fg, self.colors[1])
 
-        self.b_bg = Button(toolbar2, image=self.icon_bg,
-                           command=self.set_bg, style='pm.TButton')
-        TooltipWrapper(self.b_bg, text=_("Background Color"))
-        self.b_bg.grid(row=0, column=0, padx=(5, 2))
-        self.b_fg = Button(toolbar2, image=self.icon_fg,
-                           command=self.set_fg, style='pm.TButton')
-        TooltipWrapper(self.b_fg, text=_("Foreground Color"))
-        self.b_fg.grid(row=0, column=1, padx=2)
+        self.palette_frame = Frame(toolbar2)
+        self.palette_frame.grid(row=0, column=0, sticky="w", padx=(5, 2))
+        self.color_icons = []
+        self.color_buttons = []
+        self._rebuild_palette()
 
         Label(toolbar2, text=_("Rows: ")).grid(row=0, column=2,
                                                sticky="ewsn", padx=(5, 0))
@@ -392,6 +415,8 @@ class Bicolore(Toplevel):
         TooltipWrapper(b_mf, text=_("Delete String"))
         b_mf.grid(row=0, column=9, padx=2)
 
+        if not fichier:
+            string_nb = max(string_nb, min(16, 2 * len(self.colors)))
         # configuration du motif
         self.row_nb = row_nb
         self.string_nb = string_nb
@@ -419,11 +444,13 @@ class Bicolore(Toplevel):
         self.bind("<Control-s>", self.save)
         self.bind("<Control-Shift-S>", self.saveas)
         self.bind("<Control-g>", self.generate)
+        self.bind("<Control-Shift-R>", self.random_motif)
+        self.bind("<Control-Shift-L>", self.motif_library)
         self.bind("<Control-z>", self.undo)
         self.bind("<Control-y>", self.redo)
         self.bind("<Control-x>", self.clear)
-        self.bind("<Control-b>", self.set_bg)
-        self.bind("<Control-f>", self.set_fg)
+        self.bind("<Control-b>", lambda event: self.set_color(0))
+        self.bind("<Control-f>", lambda event: self.set_color(1) if len(self.colors) > 1 else None)
         self.bind("<Control-m>", self.shift_motif)
         self.bind("<Up>", lambda event: self.shift("n"))
         self.bind("<Down>", lambda event: self.shift("s"))
@@ -468,6 +495,7 @@ class Bicolore(Toplevel):
         # informations récupérées à la fermeture de la fenêtre par le
         # programme principal
         self.result = None
+        self.known_solution = None
 
         self.is_saved = True
         self.path_save = fichier
@@ -500,7 +528,7 @@ class Bicolore(Toplevel):
         """ création du contenu de la fenêtre """
 
         self.carreaux = []  # id des carreaux du motif
-        self.motif = []  # motif: 0 = bg, 1 = fg
+        self.motif = []  # motif: color index into self.colors
         # remplissage du canvas
         for i in range(self.row_nb):
             self.carreaux.append([])
@@ -869,10 +897,13 @@ class Bicolore(Toplevel):
                             self.string_nb = dp.load()
                             self.colors = dp.load()
                             self.motif = dp.load()
-                            cst.fill(self.icon_bg, self.colors[0])
-                            cst.fill(self.icon_fg, self.colors[1])
-    #                        self.b_bg.configure(image=self.icon_bg)
-    #                        self.b_fg.configure(image=self.icon_fg)
+                            n_col = max(MIN_COLORS, len(self.colors))
+                            for i, row in enumerate(self.motif):
+                                for j, cell in enumerate(row):
+                                    if not isinstance(cell, int) or cell < 0 or cell >= n_col:
+                                        self.motif[i][j] = 0
+                            self._rebuild_palette()
+                            self._rebuild_color_menu()
                             for i in range(self.row_nb):
                                 self.carreaux.append([])
                                 if i % 2:  # ligne impaire
@@ -901,7 +932,7 @@ class Bicolore(Toplevel):
 
                     else:  # il y a eu une erreur
                         showerror(_("Error"),
-                                  _("The file %(name)s is not a valid two-colored motif file.") % ({"name": os.path.split(fichier)[-1]}),
+                                  _("The file %(name)s is not a valid motif file.") % ({"name": os.path.split(fichier)[-1]}),
                                   parent=self)
                 else:
                     showerror(_("Error"),
@@ -961,7 +992,7 @@ class Bicolore(Toplevel):
                 self.path_save = fichier
             else:
                 showerror(_("Error"),
-                          _(".%(extension)s is not a valid extension for a two-colored motif file.") % ({"extension": ext}),
+                          _(".%(extension)s is not a valid extension for a motif file.") % ({"extension": ext}),
                           parent=self)
 
     def undo(self, event=None):
@@ -978,12 +1009,14 @@ class Bicolore(Toplevel):
                 self.del_string(write_log=False)
             elif txt[0] == "add_row":
                 self.del_row(write_log=False)
+            elif txt[0] == "color":
+                self.set_color(int(txt[1]), write_log=False, color=txt[2])
             elif txt[0] == "fg":
-                self.set_fg(write_log=False, fg=txt[1])
+                self.set_color(1, write_log=False, color=txt[1])
             elif txt[0] == "bg":
-                self.set_bg(write_log=False, bg=txt[1])
+                self.set_color(0, write_log=False, color=txt[1])
             elif txt[0] == "clic_carreau":
-                self._clic_carreau(int(txt[1]), int(txt[2]), write_log=False)
+                self._clic_carreau(int(txt[1]), int(txt[2]), write_log=False, step=-1)
             elif txt[0] == "del_string":
                 self.add_string(write_log=False, motif=txt[1])
             elif txt[0] == "del_row":
@@ -1021,10 +1054,12 @@ class Bicolore(Toplevel):
                 self.add_string(write_log=False)
             elif txt[0] == "add_row":
                 self.add_row(write_log=False)
+            elif txt[0] == "color":
+                self.set_color(int(txt[1]), write_log=False, color=txt[3])
             elif txt[0] == "fg":
-                self.set_fg(write_log=False, fg=txt[2])
+                self.set_color(1, write_log=False, color=txt[2])
             elif txt[0] == "bg":
-                self.set_bg(write_log=False, bg=txt[2])
+                self.set_color(0, write_log=False, color=txt[2])
             elif txt[0] == "clic_carreau":
                 self._clic_carreau(int(txt[1]), int(txt[2]), False)
             elif txt[0] == "del_string":
@@ -1064,89 +1099,234 @@ class Bicolore(Toplevel):
                     log.write(ligne)
             self.log_nb_ligne = self.log_ligne + 1
 
+    def random_motif(self, event=None):
+        """Fill the editor with a random motif that is always knottable."""
+        strings, g_out, fil_noeud, motif = random_feasible_pattern(
+            len(self.colors), self.string_nb, self.row_nb)
+        for i, row in enumerate(motif):
+            for j, cell in enumerate(row):
+                self.motif[i][j] = cell
+                fill = self.colors[cell]
+                self.can.itemconfig(self.carreaux[i][j], fill=fill,
+                                    activefill=cst.active_color(fill))
+        self.known_solution = (strings, g_out, fil_noeud)
+        self._logreset()
+        self.is_saved = False
+
+    def motif_library(self, event=None):
+        """Load a known motif from the library into the editor."""
+        dialog = LibraryDialog(self, self.row_nb, self.string_nb, self.colors)
+        dialog.lift(self)
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        colors, string_nb, row_nb, strings, g_out, fil_noeud, motif = dialog.result
+        self._apply_library_pattern(colors, motif, string_nb, row_nb,
+                                    (strings, g_out, fil_noeud))
+
+    def _apply_library_pattern(self, colors, motif, string_nb, row_nb,
+                               known_solution):
+        """Replace the editor grid with a library (or similar) pattern."""
+        for i in range(self.row_nb):
+            for c in self.carreaux[i]:
+                self.can.delete(c)
+        self.carreaux = []
+        self.row_nb = row_nb
+        self.string_nb = string_nb
+        self.colors = list(colors)
+        self.motif = [row[:] for row in motif]
+        self._rebuild_palette()
+        self._rebuild_color_menu()
+        for i in range(self.row_nb):
+            self.carreaux.append([])
+            if i % 2:
+                for j, coul in enumerate(self.motif[i]):
+                    self.carreaux[i].append(self._carreau(50 + j * 40,
+                                                          50 + i // 2 * 40,
+                                                          fill=self.colors[coul]))
+                    self._attribue_carreau(i, j)
+            else:
+                for j, coul in enumerate(self.motif[i]):
+                    self.carreaux[i].append(self._carreau(30 + j * 40,
+                                                          30 + i // 2 * 40,
+                                                          fill=self.colors[coul]))
+                    self._attribue_carreau(i, j)
+        self.known_solution = known_solution
+        self._logreset()
+        self.is_saved = False
+        w = 30 + (self.string_nb // 2) * 40 + (self.string_nb % 2) * 20
+        h = 50 + (self.row_nb // 2) * 40
+        bbox = self.can.bbox('all')
+        if bbox:
+            self.can.configure(width=min(self.width_max, w),
+                               height=min(h, self.height_max),
+                               scrollregion=[bbox[0] - 10, bbox[1] - 10,
+                                             bbox[2] + 10, bbox[3] + 10])
+
     def generate(self, event=None):
-        """ génère le bracelet correspondant au motif
-            ie met les infos sur le motif dans self.result et ferme
-            la fenêtre pour que le programme principal reprenne la main. """
+        """ Turn the painted motif into knot instructions and close the editor. """
         rep = False
         if not self.is_saved:
             rep = askyesnocancel('Question',
-                                 _("The two-colored motif has not been saved. Do you want to save it before generating the pattern?"),
+                                 _("The motif has not been saved. Do you want to save it before generating the pattern?"),
                                  parent=self)
-        if rep is not None:
-            if rep:
-                self.save()
-            motif = []
-            for i in range(self.row_nb):
-                motif.append([])
-                for c in self.carreaux[i]:
-                    motif[i].append(int(self.can.itemcget(c, "fill") == self.colors[1]))
-            self.withdraw()
+        if rep is None:
+            return
+        if rep:
+            self.save()
+
+        motif = [row[:] for row in self.motif]
+        solution = None
+        if self.known_solution is not None:
+            strings, g_out, fil_noeud = self.known_solution
+            if simulate(strings, g_out, fil_noeud) == motif:
+                solution = self.known_solution
+        if solution is None:
+            self.config(cursor="watch")
             self.update_idletasks()
-            if self.master:
-                self.master.focus_set()
+            try:
+                solution = solve_motif(motif, len(self.colors), self.string_nb)
+            finally:
+                self.config(cursor="")
 
-            self.result = self.row_nb, self.string_nb, self.colors, motif
+        if solution is None:
+            showerror(_("Error"),
+                      _("This motif cannot be turned into a bracelet with the current strings. Try adding strings, simplifying the motif, or using fewer colors."),
+                      parent=self)
+            return
 
-            if os.path.exists(cst.BICOLOR_LOG):
-                os.remove(cst.BICOLOR_LOG)
-            cst.save_config()
-            self.destroy()
+        fils, g_out, fil_noeud = solution_to_import(solution, self.colors,
+                                                    self.string_nb)
+        self.withdraw()
+        self.update_idletasks()
+        if self.master:
+            self.master.focus_set()
+
+        self.result = (self.row_nb, self.string_nb, list(self.colors),
+                       motif, fils, g_out, fil_noeud)
+
+        if os.path.exists(cst.BICOLOR_LOG):
+            os.remove(cst.BICOLOR_LOG)
+        cst.save_config()
+        self.destroy()
 
     def _mouse_scroll(self, event):
         """ défilement vertical du canvas grâce à la molette de la souris """
         self.can.yview_scroll(cst.mouse_wheel(event), "units")
 
-    def set_bg(self, event=None, write_log=True, bg=None):
-        """ change la color du fond """
-        if bg is None:
-            bg = cst.askcolor(self.colors[0], parent=self, title=_("Background Color"))
-        if bg:
+    def _rebuild_palette(self):
+        """Redraw the color swatches and add/remove buttons."""
+        for child in self.palette_frame.winfo_children():
+            child.destroy()
+        self.color_icons = []
+        self.color_buttons = []
+        for i, col in enumerate(self.colors):
+            img = PhotoImage(width=16, height=16, master=self)
+            cst.fill(img, col)
+            self.color_icons.append(img)
+            button = Button(self.palette_frame, image=img, style='pm.TButton',
+                            command=lambda idx=i: self.set_color(idx))
+            TooltipWrapper(button, text=_("Color %d") % (i + 1))
+            button.grid(row=0, column=i, padx=2)
+            self.color_buttons.append(button)
+        col = len(self.colors)
+        b_add = Button(self.palette_frame, image=self.icon_plus,
+                       style='pm.TButton', command=self.add_color)
+        TooltipWrapper(b_add, text=_("Add Color"))
+        b_add.grid(row=0, column=col, padx=(8, 2))
+        b_del = Button(self.palette_frame, image=self.icon_moins,
+                       style='pm.TButton', command=self.del_color)
+        TooltipWrapper(b_del, text=_("Remove Color"))
+        b_del.grid(row=0, column=col + 1, padx=2)
+
+    def _rebuild_color_menu(self):
+        """Refresh the Colors menu to match the current palette."""
+        self.menu_colors.delete(0, "end")
+        self.m_color_icons = []
+        for i, col in enumerate(self.colors):
+            img = PhotoImage(width=12, height=12, master=self)
+            cst.fill(img, col)
+            self.m_color_icons.append(img)
+            self.menu_colors.add_command(
+                label=_("Color %d") % (i + 1),
+                image=img, compound="left",
+                command=lambda idx=i: self.set_color(idx))
+
+    def add_color(self, event=None):
+        """Append a new color to the palette."""
+        if len(self.colors) >= MAX_COLORS:
+            showerror(_("Error"),
+                      _("You cannot use more than %(n)s colors.") % ({"n": MAX_COLORS}),
+                      parent=self)
+            return
+        self.colors.append(next_suggested_color(self.colors))
+        self._rebuild_palette()
+        self._rebuild_color_menu()
+        self._logreset()
+        self.is_saved = False
+
+    def del_color(self, event=None):
+        """Remove the last palette color and remap diamonds that used it."""
+        if len(self.colors) <= MIN_COLORS:
+            showerror(_("Error"),
+                      _("A motif needs at least %(n)s colors.") % ({"n": MIN_COLORS}),
+                      parent=self)
+            return
+        removed = len(self.colors) - 1
+        del self.colors[-1]
+        for i in range(self.row_nb):
+            for j in range(len(self.motif[i])):
+                if self.motif[i][j] >= removed:
+                    self.motif[i][j] = 0
+                    fill = self.colors[0]
+                    self.can.itemconfig(self.carreaux[i][j], fill=fill,
+                                        activefill=cst.active_color(fill))
+        self._rebuild_palette()
+        self._rebuild_color_menu()
+        self._logreset()
+        self.is_saved = False
+
+    def set_color(self, idx, event=None, write_log=True, color=None):
+        """Change one palette color and update diamonds that use it."""
+        if idx < 0 or idx >= len(self.colors):
+            return
+        if color is None:
+            color = cst.askcolor(self.colors[idx], parent=self,
+                                 title=_("Color %d") % (idx + 1))
+        if color:
             if write_log:
                 self._log()
                 with open(cst.BICOLOR_LOG, "a") as log:
-                    log.write("bg %s %s\n" % (self.colors[0], bg))
-            self.colors[0] = bg
-            activebg = cst.active_color(bg)
-            cst.fill(self.icon_bg, self.colors[0])
-            self.b_bg.configure(image=self.icon_bg)
-            cst.fill(self.m_bg, self.colors[0])
-
+                    log.write("color %i %s %s\n" % (idx, self.colors[idx], color))
+            self.colors[idx] = color
+            active = cst.active_color(color)
+            if idx < len(self.color_icons):
+                cst.fill(self.color_icons[idx], color)
+                self.color_buttons[idx].configure(image=self.color_icons[idx])
+            if idx < len(self.m_color_icons):
+                cst.fill(self.m_color_icons[idx], color)
             for i in range(self.row_nb):
-                for c, coul in zip(self.carreaux[i], self.motif[i]):
-                    if coul == 0:
-                        self.can.itemconfig(c, fill=bg, activefill=activebg)
+                for tile, coul in zip(self.carreaux[i], self.motif[i]):
+                    if coul == idx:
+                        self.can.itemconfig(tile, fill=color, activefill=active)
             self.is_saved = False
+
+    def set_bg(self, event=None, write_log=True, bg=None):
+        self.set_color(0, write_log=write_log, color=bg)
 
     def set_fg(self, event=None, write_log=True, fg=None):
-        """ change la color du motif """
-        if fg is None:
-            fg = cst.askcolor(self.colors[1], parent=self, title=_("Foreground Color"))
-        if fg:
-            if write_log:
-                self._log()
-                with open(cst.BICOLOR_LOG, "a") as log:
-                    log.write("fg %s %s\n" % (self.colors[1], fg))
-            self.colors[1] = fg
-            activefg = cst.active_color(fg)
-            cst.fill(self.icon_fg, self.colors[1])
-            self.b_fg.configure(image=self.icon_fg)
-            cst.fill(self.m_fg, self.colors[1])
-            for i in range(self.row_nb):
-                for c, coul in zip(self.carreaux[i], self.motif[i]):
-                    if coul == 1:
-                        self.can.itemconfig(c, fill=fg, activefill=activefg)
-            self.is_saved = False
+        self.set_color(1, write_log=write_log, color=fg)
 
     def _attribue_carreau(self, i, j):
         """ astuce pour réaliser les tag_bind dans une boucle """
         self.can.tag_bind(self.carreaux[i][j], '<Button - 1>',
                           lambda event: self._clic_carreau(i, j))
 
-    def _clic_carreau(self, i, j, write_log=True):
-        """ action lorsqu'on clique sur un carreau: changement de sa color"""
+    def _clic_carreau(self, i, j, write_log=True, step=1):
+        """Click a diamond to cycle to the next (or previous) palette color."""
         self.focus_set()
-        color = (self.motif[i][j] + 1) % 2
+        n_colors = len(self.colors)
+        color = (self.motif[i][j] + step) % n_colors
         fill = self.colors[color]
         self.can.itemconfig(self.carreaux[i][j], fill=fill,
                             activefill=cst.active_color(fill))
@@ -1171,7 +1351,7 @@ class Bicolore(Toplevel):
         """ demande si l'on veut enregistrer et quitte """
         if not self.is_saved:
             rep = askyesnocancel('Question',
-                                 _("The two-colored motif has not been saved. Do you want to save it before closing?"),
+                                 _("The motif has not been saved. Do you want to save it before closing?"),
                                  parent=self)
             if rep is not None:
                 if rep:

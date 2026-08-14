@@ -6,9 +6,11 @@ Bracelet Generator
 
 Bracelet Generator is a friendship bracelet pattern designer.
 It enables you to easily design your own patterns, add rows and strings,
-change the colors. With the two-colored motif editor,
-create your motif and the pattern will automatically be generated.
-The patterns can be exported in .png, .jpeg, .ps and in text format.
+and change the colors. Paint a colored motif (2 to 8 colors) and the
+corresponding knot instructions are generated. A library of classic
+patterns (stripes, S, chevron, heart, fish, and others) and a random
+pattern tool are included. The patterns can be exported in .png, .jpeg,
+.ps and in text format.
 
 This software doesn’t aim at teaching you how to make friendship bracelets.
 It only enables you to create patterns easily. So if you don’t know how to
@@ -16,6 +18,25 @@ make the four types of knots, find a tutorial on the Internet first,
 for instance `friendship-bracelet.net <http://friendship-bracelets.net/tutorials.php>`__.
 
 Project webpage: https://j4321.github.io/BraceletGenerator/
+
+
+Motifs
+======
+
+- **Motif editor** — Open it from the main window, paint the diamond grid,
+  then click **Generate Pattern** to build the knot chart. Two-color
+  pictures can always be knotted. With three or more colors, some
+  paintings have no knotting; simplify the motif or add strings if that
+  happens.
+- **Motif library** — Load a known pattern (stripes, S, zigzag, trapeze, eye, fish, forest, dots, tapestry, manolo, chevron, inverse chevron, wave, heart, hearts,
+  and others). The list is alphabetical. Search by name, and filter by
+  recommended colors or strings. To edit a picture such as a heart, open the **motif
+  editor first**, load the library motif there, click diamonds to change
+  colors, then **Generate Pattern**. Loading from the main window jumps
+  straight to the knot chart.
+- **Random pattern** — Creates a pattern that is always knottable, from
+  the colors, strings, and rows you choose.
+
 
 Install
 =======

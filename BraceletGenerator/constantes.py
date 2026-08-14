@@ -38,7 +38,7 @@ Constants and global functions of Bracelet Generator
 """
 
 
-from locale import getdefaultlocale
+from locale import getlocale
 import os
 from tkinter import TclVersion
 from sys import platform
@@ -122,7 +122,8 @@ APP_NAME = "BraceletGenerator"
 
 if LANGUE not in ["en", "fr"]:
     # Check the default locale
-    lc = getdefaultlocale()[0][:2]
+    loc = getlocale()[0]
+    lc = (loc or "en")[:2]
     if lc == "fr":
         # If we have a default, it's the first in the list
         LANGUE = "fr_FR"
@@ -131,7 +132,8 @@ if LANGUE not in ["en", "fr"]:
     CONFIG.set("General", "language", LANGUE[:2])
 
 gettext.find(APP_NAME, PATH_LOCALE)
-gettext.bind_textdomain_codeset(APP_NAME, "UTF-8")
+if hasattr(gettext, "bind_textdomain_codeset"):
+    gettext.bind_textdomain_codeset(APP_NAME, "UTF-8")
 gettext.bindtextdomain(APP_NAME, PATH_LOCALE)
 gettext.textdomain(APP_NAME)
 LANG = gettext.translation(APP_NAME, PATH_LOCALE,
@@ -164,6 +166,10 @@ IM_UNDO = os.path.join(IMAGES_LOCATION, "undo.png")
 IM_REDO = os.path.join(IMAGES_LOCATION, "redo.png")
 IM_BICOLORE_M = os.path.join(IMAGES_LOCATION, "bicolore_m.png")
 IM_BICOLORE = os.path.join(IMAGES_LOCATION, "bicolore.png")
+IM_RANDOM_M = os.path.join(IMAGES_LOCATION, "random_m.png")
+IM_RANDOM = os.path.join(IMAGES_LOCATION, "random.png")
+IM_LIBRARY_M = os.path.join(IMAGES_LOCATION, "library_m.png")
+IM_LIBRARY = os.path.join(IMAGES_LOCATION, "library.png")
 IM_AIDE = os.path.join(IMAGES_LOCATION, "aide.png")
 IM_ABOUT = os.path.join(IMAGES_LOCATION, "about.png")
 IM_PLUS = os.path.join(IMAGES_LOCATION, "plus.png")
